@@ -1,0 +1,821 @@
+---
+title: "biomass_across_salinity_and_water"
+author: "Jared Umphress"
+subtitle: "Created: October 10, 2026
+           Last Updated: October 10, 2026 "
+format: 
+  pdf:
+    colorlinks: true
+toc: true
+
+execute:
+  warning: false
+  message: false
+---
+
+comparing biomass based on salinity groups using the average ec measured
+TLDR: Of the salinity groups: 2.98, 5.58, 9.98, 11.81, the group that had the higher biomass production on average was 9.98. Based on our data and analysis, 9.98 dS may be the optimal salinity for our local genotype of stipa pulchra to grow. 
+
+# Part 1: Set up tasks
+
+Load in libraries
+```{r}
+
+library(tidyverse)
+library(janitor)
+library(here)
+
+#plotting
+library(cowplot)
+library(ggthemes) # to use Paul Tol color palettes
+
+# packages specifically for soil science
+library(aqp) # algorithms for quantitative pedology
+# library(soiltexture)
+
+library(MuMIn) # model selection
+library(ggeffects) # generating model predictions
+
+library(ggplot2) # for ggplot
+library(rstatix)
+```
+
+
+Load in data
+```{r}
+
+final_mass <- read_csv(here("data/stipa_salinity_experiment/final_mass_08_13.csv"))
+
+final_ec <- read.csv(here("data/stipa_salinity_experiment/final_stipa_soil_ec.csv"))
+
+```
+
+
+### Convert stipa ec values to dS/m and account for water dilution
+```{r}
+
+source(here("code/mS_per_cm_to_dS_per_m.R"))
+
+final_ec <- final_ec %>%
+  clean_names() %>%
+  mutate(
+    ec_ds_per_m = uS_per_cm_to_dS_per_m(ec_u_s_m),
+    ec_converted = (ec_u_s_m/1000)*5,
+    year = year(date_measured),
+    treatment = paste(as.character(salinity_trt), water_trt)
+  ) %>%
+  arrange(desc(salinity_trt))
+  
+
+```
+
+
+Get average ec for each salinity group. Disregarding dry vs wet. So should be four groups: 0.8, 4, 7.5, 11
+```{r}
+
+final_ec <- final_ec %>%
+  group_by(salinity_trt) %>%
+  mutate(pooled_salinity_trt = mean(ec_converted))
+
+# 11 intended = 11.81 actual
+# 7.5 intended = 9.98 actual
+# 4 intended = 5.58 actual
+# 0.8 intended = 2.98 actual
+
+```
+
+
+## Add the actual treatment group (actual ec + water treatment) for the plants based on their ID's
+```{r}
+
+final_mass <- final_mass %>%
+    mutate(pooled_salinity_trt = case_when(
+    plant_id >= 1 & plant_id <= 20 ~ "3.0",
+    plant_id >= 21 & plant_id <= 40 ~ "5.6",
+    plant_id >= 41 & plant_id <= 60 ~ "10.0",   # this is actually 7.5 intended
+    plant_id >= 61 & plant_id <= 80 ~ "11.8",
+ )) %>%
+    mutate(water_trt = case_when(
+     plant_id >= 1 & plant_id <= 10 ~ "wet",
+     plant_id >= 11 & plant_id <= 20 ~ "dry",
+     plant_id >= 21 & plant_id <= 30 ~ "wet",
+     plant_id >= 31 & plant_id <= 40 ~ "dry",
+     plant_id >= 41 & plant_id <= 50 ~ "wet",
+     plant_id >= 51 & plant_id <= 60 ~ "dry",
+     plant_id >= 61 & plant_id <= 70 ~ "wet",
+     plant_id >= 71 & plant_id <= 80 ~ "dry"
+  )) %>%
+  mutate(total_mass = root_dry_mass_g + live_shoot_dry_mass_g + dead_shoot_dry_mass_g) %>%
+  mutate(all_shoot_mass = live_shoot_dry_mass_g + dead_shoot_dry_mass_g) %>%
+  mutate(root_to_shoot = root_dry_mass_g / (live_shoot_dry_mass_g + dead_shoot_dry_mass_g)) %>%
+  mutate(full_trt = paste(pooled_salinity_trt, water_trt))
+
+final_mass <- final_mass %>%
+  drop_na(plant_id)
+
+final_mass <- final_mass %>%
+  mutate(pooled_salinity_trt = factor(pooled_salinity_trt,
+                                      levels = c("3.0", "5.6", "10.0", "11.8"))) %>%
+  mutate(full_trt = factor(full_trt, 
+                           levels = c("3.0 dry","3.0 wet","5.6 dry","5.6 wet","10.0 dry",
+                           "10.0 wet","11.8 dry","11.8 wet")))
+
+```
+
+
+## Get mean total_biomass per salinity group
+```{r}
+
+mass_summary <- final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    mean_total_mass = mean(total_mass, na.rm = TRUE),
+    sd_total_mass = sd(total_mass, na.rm = TRUE),
+    
+    mean_live_shoot_mass = mean(live_shoot_dry_mass_g, na.rm = TRUE),
+    sd_live_shoot_mass = sd(live_shoot_dry_mass_g, na.rm = TRUE),
+    #n_live_shoot_mass = count(live_shoot_dry_mass_g, na.rm = TRUE),
+    
+    mean_all_shoot_mass = mean(all_shoot_mass, na.rm = TRUE),
+    sd_all_shoot_mass = sd(all_shoot_mass, na.rm = TRUE),
+   # n_all_shoot_mass = count(all_shoot_mass, na.rm = TRUE),
+    
+    mean_root_mass = mean(root_dry_mass_g, na.rm = TRUE),
+    sd_root_mass = sd(root_dry_mass_g, na.rm = TRUE),
+   # n_root_mass = count(root_dry_mass_g, na.rm = TRUE),
+    
+    mean_root_to_shoot = mean(root_to_shoot, na.rm = TRUE),
+    sd_root_to_shoot = sd(root_to_shoot, na.rm = TRUE),
+   # n_root_to_shoot = count(root_to_shoot, na.rm = TRUE),
+    
+    n_sampled = n()
+  ) %>%
+  arrange(full_trt)
+
+```
+
+
+# Part 2 Compare biomass using ANOVA
+
+## 2.1 Compare total mass
+This is probably the figures and results that will go in the report
+```{r}
+
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_mass,
+       mapping = aes(x = full_trt,
+                     y = total_mass,
+                     color = full_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8  
+             ) +  
+   geom_pointrange(data = mass_summary,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = full_trt, 
+                                # mean computer time is the y value
+                                y = mean_total_mass,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_total_mass + sd_total_mass, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_total_mass - sd_total_mass)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "Total mass (g)",
+       title = "Total Mass across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none")
+
+```
+
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(68)^(1/3) 
+# 8.16
+
+ggplot(data = final_mass, # starting data frame
+       aes(x = total_mass)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 8) + # number of bins from Rice Rule
+  facet_wrap(~full_trt) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_mass, # starting data frame
+       aes(sample = total_mass)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "tomato2") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~full_trt) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    variance = var(total_mass, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+1.65/0.113
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 14.6 the variances are not equal enough. 
+
+```{r}
+
+total_mass_anova <- aov(
+  total_mass ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+
+total_mass_anova
+
+# more info
+summary(total_mass_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(total_mass_anova)
+
+# 10 wet > 3 dry
+# 10 wet > 5.6 dry
+# 10 wet to 10 dry (p = 0.0519) bordeline
+# 10 wet > 11.8 dry
+# 10 wet > 3 wet
+# 10 wet > 5.6 wet
+# 10 wet > 11.8 wet
+# 
+# Conclusion: It appears that the 10 dS wet group has higher total mass than all the other groups except 10 dry group. But the 10 dry group does not have higher total mass than the other groups. This means that salinity may not be impacted biomasses. It is just that the 10 ds Wet group happened to produce more biomass than all the other groups
+
+```
+
+
+
+
+```{r}
+
+eta_squared(total_mass_anova)
+# large effect size is > 0.14. Our effect size was 0.2
+
+```
+
+
+## 2.2 Compare root to shoot ratio
+```{r}
+
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_mass,
+       mapping = aes(x = full_trt,
+                     y = root_to_shoot,
+                     color = full_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8  
+             ) +  
+   geom_pointrange(data = mass_summary,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = full_trt, 
+                                # mean computer time is the y value
+                                y = mean_root_to_shoot,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_root_to_shoot + sd_root_to_shoot, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_root_to_shoot - sd_root_to_shoot)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "Root to Shoot Ratio",
+       title = "Root to shoot ratio across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none")
+
+```
+
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(68)^(1/3) 
+# 8.16
+
+ggplot(data = final_mass, # starting data frame
+       aes(x = root_to_shoot)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 8) + # number of bins from Rice Rule
+  facet_wrap(~full_trt) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_mass, # starting data frame
+       aes(sample = root_to_shoot)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "orchid") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~full_trt) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    variance = var(root_to_shoot, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+1.02/0.0110
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 92.7 the variances are not equal enough. 
+
+```{r}
+
+root_to_shoot_anova <- aov(
+  root_to_shoot ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+
+root_to_shoot_anova
+
+# more info
+summary(root_to_shoot_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(root_to_shoot_anova)
+
+# no significant differences in root to shoot for any of the groups
+
+```
+
+```{r}
+
+eta_squared(root_to_shoot_anova)
+# small effect sizes
+
+```
+
+
+## 2.3 Compare all shoot mass
+```{r}
+
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_mass,
+       mapping = aes(x = full_trt,
+                     y = all_shoot_mass,
+                     color = full_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8  
+             ) +  
+   geom_pointrange(data = mass_summary,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = full_trt, 
+                                # mean computer time is the y value
+                                y = mean_all_shoot_mass,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_all_shoot_mass + sd_all_shoot_mass, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_all_shoot_mass - sd_all_shoot_mass)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "all_shoot_mass",
+       title = "all_shoot_mass across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none")
+
+```
+
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(68)^(1/3) 
+# 8.16
+
+ggplot(data = final_mass, # starting data frame
+       aes(x = all_shoot_mass)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 8) + # number of bins from Rice Rule
+  facet_wrap(~full_trt) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_mass, # starting data frame
+       aes(sample = all_shoot_mass)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "orchid") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~full_trt) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    variance = var(all_shoot_mass, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+0.505/0.0594
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 8.5 the variances are not equal enough. 
+
+```{r}
+
+all_shoot_mass_anova <- aov(
+  all_shoot_mass ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+
+root_to_shoot_anova
+
+# more info
+summary(all_shoot_mass_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(all_shoot_mass_anova)
+
+# similar findings to total mass comparison
+
+```
+
+```{r}
+
+eta_squared(root_to_shoot_anova)
+# small effect sizes
+
+```
+
+
+## 2.4 Compare root mass
+```{r}
+
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_mass,
+       mapping = aes(x = full_trt,
+                     y = root_dry_mass_g,
+                     color = full_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8  
+             ) +  
+   geom_pointrange(data = mass_summary,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = full_trt, 
+                                # mean computer time is the y value
+                                y = mean_root_mass,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_root_mass + sd_root_mass, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_root_mass - sd_root_mass)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "root_dry_mass_g",
+       title = "root_dry_mass_g across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none")
+
+```
+
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(68)^(1/3) 
+# 8.16
+
+ggplot(data = final_mass, # starting data frame
+       aes(x = root_dry_mass_g)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 8) + # number of bins from Rice Rule
+  facet_wrap(~full_trt) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_mass, # starting data frame
+       aes(sample = root_dry_mass_g)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "orchid") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~full_trt) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    variance = var(root_dry_mass_g, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+0.476/0.03
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 15.86 the variances are not equal enough. 
+
+```{r}
+
+root_dry_mass_g_anova <- aov(
+  root_dry_mass_g ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+
+root_dry_mass_g_anova
+
+# more info
+summary(root_dry_mass_g_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(root_dry_mass_g_anova)
+
+# no significant differences in root dry mass between the groups
+
+```
+
+```{r}
+
+eta_squared(root_dry_mass_g_anova)
+# pooled_salinity_trt had a large effect size (p = 0.16)
+
+```
+
+
+## 2.5 Compare live shoot mass
+```{r}
+
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_mass,
+       mapping = aes(x = full_trt,
+                     y = live_shoot_dry_mass_g,
+                     color = full_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8  
+             ) +  
+   geom_pointrange(data = mass_summary,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = full_trt, 
+                                # mean computer time is the y value
+                                y = mean_live_shoot_mass,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_live_shoot_mass + sd_live_shoot_mass, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_live_shoot_mass - sd_live_shoot_mass)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "live_shoot_mass",
+       title = "live_shoot_dry_mass_g across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none")
+
+```
+
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(68)^(1/3) 
+# 8.16
+
+ggplot(data = final_mass, # starting data frame
+       aes(x = live_shoot_dry_mass_g)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 8) + # number of bins from Rice Rule
+  facet_wrap(~full_trt) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_mass, # starting data frame
+       aes(sample = live_shoot_dry_mass_g)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "yellow3") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~full_trt) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_mass %>%
+  group_by(full_trt) %>%
+  summarise(
+    variance = var(live_shoot_dry_mass_g, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+0.119/0.0029
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 41.03 the variances are not equal enough. 
+
+```{r}
+
+live_shoot_dry_mass_g_anova <- aov(
+  live_shoot_dry_mass_g ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+
+live_shoot_dry_mass_g_anova
+
+# more info
+summary(live_shoot_dry_mass_g_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(live_shoot_dry_mass_g_anova)
+
+# 10 wet > 3 dry
+# 10 wet > 5 dry
+# 10 wet > 3 wet
+# 10 wet > 5 wet
+# takeaway: 10 wet is greater than the 3 and 5 dS groups both wet and dry
+
+```
+
+```{r}
+
+eta_squared(live_shoot_dry_mass_g_anova)
+# pooled_salinity_trt had a large effect size (p = 0.25)
+
+```
+
+
+
+# Part 3 Compare biomasses using non-parametric Kruskal Wallis Test
+
+## 3.1 Compare total biomass
+
+Assumptions:
+- random sample: yes
+- distributions are similar in shape: yes
+
+Kruskal can only use one predictor variable. Can use a Scheirer Ray Hare test maybe?
+
+
+
+
+
+

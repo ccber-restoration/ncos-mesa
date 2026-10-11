@@ -813,7 +813,6 @@ final_mass %>%
 ```
 If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 3.87 the variances are NOT equal enough.
 
-
 ```{r}
 
 root_to_shoot_anova <- aov(
@@ -822,6 +821,12 @@ root_to_shoot_anova <- aov(
 )
 
 root_anova
+
+temporary_anova <- aov(
+  total_mass ~ pooled_salinity_trt * water_trt,
+  data = final_mass
+)
+TukeyHSD(temporary_anova)
 
 # more info
 summary(root_to_shoot_anova)

@@ -63,7 +63,7 @@ final_mass <- final_mass %>%
    mutate(pooled_salinity_trt = case_when(
     plant_id >= 1 & plant_id <= 20 ~ "2.98",
     plant_id >= 21 & plant_id <= 40 ~ "5.58",
-    plant_id >= 41 & plant_id <= 60 ~ "9.98",   # this is actually 7.5 intended
+    plant_id >= 41 & plant_id <= 60 ~ "9.98", # this is actually 7.5 intended
     plant_id >= 61 & plant_id <= 80 ~ "11.81")) %>%
   mutate(water_trt = case_when(
      plant_id >= 1 & plant_id <= 10 ~ "wet",
@@ -175,6 +175,7 @@ ggplot(data = final_mass, # starting data frame
   geom_histogram(bins = 6) + # number of bins from Rice Rule
   facet_wrap(~water_trt) # creating two panels to show watersheds separately
 ```
+wet is normal. dry has right skew
 
 
 ```{r}
@@ -191,6 +192,8 @@ ggplot(data = final_mass, # starting data frame
   facet_wrap(~water_trt) # show watersheds separately
 
 ```
+both have skew at their ends
+
 
 ```{r}
 #| label: F-test
@@ -221,6 +224,7 @@ We did not find a significant difference in total mass between wet
 treated (n = 34, mean = 2.26 grams) and dry (n = 34, mean = 1.95 grams)
 treated (Welch’s t-test, t(57.45) = 3.8, p = 0.28, 𝛼 = 0.05).
 
+
 ```{r}
 #| label: cohen's d
 
@@ -232,6 +236,7 @@ cohens_d(
 
 ```
 Cohen's d was 0.267. So water treatment had a small effect size. 
+Might not be valid to report effect size with a small p - value
 
 ### 2.2: Live shoot
 Visualize live shoot across water treatments 
@@ -309,7 +314,7 @@ ggplot(data = final_mass, # starting data frame
   facet_wrap(~water_trt) # show watersheds separately
 
 ```
-Data is not that normally distributed. 40 sample size so can relax normality?
+Data is not that normally distributed. 34 sample size so can relax normality?
 
 ```{r}
 #| label: F-test
@@ -1345,6 +1350,7 @@ t.test(
 treated (n = 8, mean = 3.76 grams) and dry (n = 8, mean = 2.2 grams)
 treated (Student’s t-test, t(15) = -2.77, p = 0.014, 𝛼 = 0.05).
 
+
 ```{r}
 #| label: cohen's d
 
@@ -1475,6 +1481,7 @@ final_mass_11_dS <- final_mass %>%
   filter(pooled_salinity_trt == "11.81")
 
 ```
+
 
 ```{r}
 
