@@ -16,6 +16,9 @@ execute:
 comparing biomass based on salinity groups using the average ec measured
 TLDR: Of the salinity groups: 2.98, 5.58, 9.98, 11.81, the group that had the higher biomass production on average was 9.98. Based on our data and analysis, 9.98 dS may be the optimal salinity for our local genotype of stipa pulchra to grow. 
 
+Kruskal can only use one predictor variable. Can use a Scheirer Ray Hare test maybe?
+
+
 # Part 1: Set up tasks
 
 Load in libraries

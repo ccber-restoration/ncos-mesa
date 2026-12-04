@@ -3,6 +3,7 @@ title: "binomial_survival_v_oct_11"
 format: html
 ---
 
+# might delete this script
 
 - in final mass dataframe use mutate and if else statement to create survival column 
 - divide plants into pooled_salinity_trt groups: 2.98, 5.58, 9.98, 11.31
@@ -253,7 +254,7 @@ fig_binomial_wet_and_dry <- ggplot(data = final_mass,
   scale_y_continuous(limits = c(0,1),
                      breaks = c(0,1)) + 
   labs(
-    title = "Survival is highest around 7.5 dS",
+    title = "Survival does not differ across salinities",
     subtitle = "Data includes both the wet and dry treated plants",
     y = "Predicted probability of survival",
     x = "Salinity (dS)"

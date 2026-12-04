@@ -92,14 +92,14 @@ final_ec <- final_ec %>%
   mutate(
     actual_treatment = case_match(
       treatment,
-      "11 wet" ~ "10.039 dS wet",
-      "11 dry" ~ "13.59 dS dry",
-      "7.5 wet" ~ "10.201 dS wet (7.5)",
-      "7.5 dry" ~ "9.755 dS dry",
-      "4 wet" ~ "6.490 dS wet",
-      "4 dry" ~ "4.666 dS dry",
-      "0.8 dry" ~ "2.426 dS dry",
-      "0.8 wet" ~ "3.513 dS wet"
+      "11 wet" ~ "11.8 wet",
+      "11 dry" ~ "11.8 dry",
+      "7.5 wet" ~ "10.0 wet",
+      "7.5 dry" ~ "10.0 dry",
+      "4 wet" ~ "5.6 wet",
+      "4 dry" ~ "5.6 dry",
+      "0.8 dry" ~ "3.0 dry",
+      "0.8 wet" ~ "3.0 wet"
     ))
 
 ```
@@ -118,8 +118,20 @@ ggplot(
       color = water_trt)) +
     geom_point() +
     geom_abline(slope = 1) +
-  labs(x = "Intended Salinity (dS)",
-       y = "Actual Salinity (dS)")
+  labs(x = "Intended Salinity (dS/m)",
+       y = "Measured Salinity (dS/m)") +
+  theme_minimal() +
+   scale_y_continuous(limits = c(0, 20),
+                     breaks = seq(0, 20, by = 5),
+                     expand = c(0, 0)) +
+  scale_x_continuous(limits = c(0, 20),
+                     breaks = seq(0, 20, by = 5),
+                     expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line()
+  )
 
 # 36 of the 40 measured soils salinities surpased the intended salinity 
 
@@ -174,20 +186,29 @@ ggplot(data = final_ec,
                                 ymax = mean_ec + sd_ec, 
                                 # lower bound is the mean minus 
                                 #  a standard deviation
-                                ymin = mean_ec - sd_ec))
+                                ymin = mean_ec - sd_ec)) +
   # manually setting colors for the treatment groups
-  scale_color_manual(values = c("dry" = "yellow3",
-                                "wet" = 'skyblue2')) +
+  scale_color_manual(values = c("dry" = "goldenrod3",
+                                "wet" = 'skyblue3')) +
   # changing axis labels and title
   labs(x = "Water Treatment",
        y = "Salinity (dS/m)",
-       title = "Title"
+       title = "Average soil salinity does not differ between the wet and dry treated plants"
       ) +
   # changing theme from default theme to theme_classic
   # theme_classic creates a white panel with no grid lines
-  theme_classic() +
+  theme_minimal() +
   # removing the legend 
-  theme(legend.position = "none")
+  theme(legend.position = "none",
+       ) +
+   scale_y_continuous(limits = c(0, 15),
+                     breaks = seq(0, 20, by = 5),
+                     expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line()
+  )
 
 ```
 
@@ -232,10 +253,177 @@ t.test(
 We determined that the mean soil ec values between the wet water treatments and dry water treatments were not different. 
 
 
+# Part 3: Two way anova: salinity based on salinity group and water treatment
+
+
+```{r}
+
+
+final_ec <- final_ec %>%
+     mutate(actual_treatment = factor(actual_treatment,
+                                      levels = c("3.0 dry", 
+                                                 "3.0 wet", 
+                                                 "5.6 dry", 
+                                                 "5.6 wet",
+                                                 "10.0 dry", 
+                                                 "10.0 wet",
+                                                 "11.8 dry",
+                                                 "11.8 wet")))
+```
+
+```{r}
+#| label: histogram
+
+# total n sampled: 68
+
+# Rice rule formula 2n^(1/3) where n = number sampled
+2*(40)^(1/3) 
+# 6.8
+
+ggplot(data = final_ec, # starting data frame
+       aes(x = ec_converted)) + # x-axis (no y-axis for histogram)
+  geom_histogram(bins = 7) + # number of bins from Rice Rule
+  facet_wrap(~actual_treatment) # creating two panels to show watersheds separately
+```
+
+
+```{r}
+#| label: qq-plot
+
+# base layer: ggplot call
+ggplot(data = final_ec, # starting data frame
+       aes(sample = ec_converted)) + # y-axis for QQ plot (no x-axis)
+  # first layer: QQ reference line 
+  geom_qq_line(color = "tomato2") + # showing this in blue so it's easier to see
+  # second layer: QQ plot
+  geom_qq() + 
+  # creating "facets"
+  facet_wrap(~actual_treatment) # show watersheds separately
+
+```
+Data follows qq line pretty well in the four groups. Skewing at the ends for the 11.8 groups 
+
+
+```{r}
+#| label: Manually calculate variances
+
+final_ec %>%
+  group_by(actual_treatment) %>%
+  summarise(
+    variance = var(ec_converted, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+9.75/0.2
+```
+If the ratio of the largest variance to the smallest variance is less than 3 than the variances are equal enough. Since the ratio I calculated was 48.75 the variances are not equal enough. 
+
+```{r}
+
+ec_anova <- aov(
+  ec_converted ~ factor(salinity_trt) * factor(water_trt),
+  data = final_ec
+)
+
+ec_anova
+
+# more info
+summary(ec_anova)
+
+```
+
+
+```{r}
+
+# Tukey Honestly Significant Difference
+#    this will tell me which groups are actually different
+TukeyHSD(ec_anova)
+
+# statistically significant differences between salinity treatments
+# but no statistically significant differences within each salinity treatment based on wet vs dry
+
+```
+
+
+
+
+```{r}
+
+eta_squared(ec_anova)
+# large effect size is > 0.14. Our effect size was 0.2
+
+```
+
+visualize it
+
+```{r}
+
+within_group_ec <- final_ec %>%
+  group_by(actual_treatment, water_trt) %>%
+  summarise(mean_ec = mean(ec_converted),
+            sd_ec = sd(ec_converted),
+            n_sampled = n())
+```
+
+```{r}
+# base layer is ggplot
+# data is final_mass
+ggplot(data = final_ec,
+       mapping = aes(x = actual_treatment,
+                     y = ec_converted,
+                     color = water_trt
+                     )) +
+  # second layer is a jitter plot
+  geom_jitter(
+              # width is set to 0.15 to tighten the horizontal jitter
+              width = 0.17,  
+               # height is set to 0 so that there is no vertical jitter
+              height = 0,  
+              # open circle point shape for jitter points
+              shape = 21,   
+               # increasing transparency so that it is easier to see the mean
+              alpha = 0.8
+             ) +  
+   geom_pointrange(data = within_group_ec,  
+                  # points displayed based on weekday vs weekend grouping
+                  mapping = aes(x = actual_treatment, 
+                                # mean computer time is the y value
+                                y = mean_ec,   
+                                # upper bound is the mean plus 
+                                #  a standard deviation
+                                ymax = mean_ec + sd_ec, 
+                                # lower bound is the mean minus 
+                                #  a standard deviation
+                                ymin = mean_ec - sd_ec)) +
+  # changing axis labels and title
+  labs(x = "Treatment",
+       y = "Salinity (dS/m)",
+       title = "Comparing Salinity Across Treatments"
+      ) +
+  # changing theme from default theme to theme_classic
+  # theme_classic creates a white panel with no grid lines 
+  scale_color_manual(values = c("dry" = "goldenrod3",
+                                "wet" = 'skyblue3')) +
+  theme_classic() +
+  # removing the legend 
+  theme(legend.position = "none") +
+  scale_y_continuous(limits = c(0, 20),
+                     breaks = seq(0, 20, by = 5),
+                     expand = c(0,0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line(),
+    panel.grid.major.y = element_line()
+  )
+
+```
+
+
 # Can delete everything below this
+these are in other coding scripts
 
-
-# Part 3: Comparing the dry biomasses
+# Part 4: Comparing the dry biomasses
 
 ## Load in data
 ```{r}

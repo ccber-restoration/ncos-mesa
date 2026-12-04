@@ -188,12 +188,23 @@ ggplot(data = final_mass,
             aes(x = x,
                 y = predicted)) +
   # axis labels
-  labs(x = "Salinity (dS)", 
+  labs(x = "Salinity (dS/m)", 
        y = "Total Biomass (grams)",
        title = "No significant relationship between salinity and biomass",
        subtitle = expression("y = 0.13x + 1.13, r^2 = 0.1646")) +
   # theme
-  theme_minimal()
+   theme_minimal() +
+   scale_y_continuous(limits = c(0, 7),
+                     breaks = seq(0, 5, by = 1),
+                     expand = c(0, 0)) +
+  scale_x_continuous(limits = c(0, 20),
+                     breaks = seq(0, 22, by = 1),
+                     expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line()
+  )
 
 ```
 

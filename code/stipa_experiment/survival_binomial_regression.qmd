@@ -34,6 +34,7 @@ library(flextable)
 
 ```
 
+
 Load in data
 ```{r}
 
@@ -42,6 +43,7 @@ final_mass <- read_csv(here("data/stipa_salinity_experiment/final_mass_08_13.csv
 final_ec <- read.csv(here("data/stipa_salinity_experiment/final_stipa_soil_ec.csv"))
 
 ```
+
 
 ### Convert stipa ec values to dS/m and account for water dilution
 ```{r}
@@ -70,10 +72,10 @@ final_ec <- final_ec %>%
   mutate(pooled_salinity_trt = mean(ec_converted)) %>%
   ungroup()
 
-# 11 intended = 11.81 actual
-# 7.5 intended = 9.98 actual
-# 4 intended = 5.58 actual
-# 0.8 intended = 2.98 actual
+# 11 intended = 11.81 measured avg ~ 11.8 
+# 7.5 intended = 9.98 measured avg ~ 10.0
+# 4 intended = 5.58 measured avg ~ 5.6
+# 0.8 intended = 2.98 measured avg ~ 3.0 
 
 ```
 
@@ -85,7 +87,7 @@ final_mass <- final_mass %>%
     mutate(pooled_salinity_trt = case_when(
     plant_id >= 1 & plant_id <= 20 ~ "3.0",
     plant_id >= 21 & plant_id <= 40 ~ "5.6",
-    plant_id >= 41 & plant_id <= 60 ~ "10.0",   # this is actually 7.5 intended
+    plant_id >= 41 & plant_id <= 60 ~ "10.0",   # this was the 7.5 dS/m intended group
     plant_id >= 61 & plant_id <= 80 ~ "11.8"
  )) %>%
     
@@ -99,6 +101,18 @@ final_mass <- final_mass %>%
      plant_id >= 51 & plant_id <= 60 ~ "dry",
      plant_id >= 61 & plant_id <= 70 ~ "wet",
      plant_id >= 71 & plant_id <= 80 ~ "dry")) %>%
+  
+  mutate(full_trt = paste(pooled_salinity_trt, water_trt)) %>%
+  
+    mutate(full_trt = factor(full_trt,
+                                      levels = c("3.0 dry", 
+                                                 "3.0 wet", 
+                                                 "5.6 dry", 
+                                                 "5.6 wet",
+                                                 "10.0 dry", 
+                                                 "10.0 wet",
+                                                 "11.8 dry",
+                                                 "11.8 wet"))) %>%
   
   # creating total biomass column
   mutate(total_mass = root_dry_mass_g + live_shoot_dry_mass_g + dead_shoot_dry_mass_g) %>%
@@ -115,19 +129,242 @@ final_mass <- final_mass %>%
 
 ```
 
-Remove rows that have na values in plant_id row. These were the plants that were sampled before the final harvest dates to check the ec values.
+
 ```{r}
 
 # since I made the survival column using case_match, which writes in values as strings
 # I need to make the values of 0 and 1 as.numeric
 final_mass$survival <- as.numeric(final_mass$survival)
 
+#Remove rows that have na values in plant_id row. 
+# These were the plants that were sampled before the final harvest dates to check the ec values.
 final_mass <- final_mass %>%
   drop_na(plant_id)
 
 
 ```
 
+
+# Part 2: Do a model with survival ~ pooled_salinity_trt * water_trt
+
+- Homoscedastic errors
+
+Assumptions we must check:
+- Independent observations = yes
+- Response/dependent variable is distributed following an exponential
+family distribution (e.g. normal/Gaussian, binomial, Poisson)
+- Linear relationship between transformed expected response in terms
+of link function and explanatory variables
+- Homogeneity of variance doesn’t need to be satisfied (and it usually
+isn’t, given model structure)
+- Errors need to be independent but not necessarily normally
+distributed
+
+
+```{r}
+
+# making pooled_salinity_trt a factor to have it be a factor in the binomial regression
+final_mass <- final_mass %>%
+  mutate(pooled_salinity_trt = factor(pooled_salinity_trt,
+                                      levels = c("3.0", "5.6", "10.0", "11.8")))
+
+# making water_trt a factor
+final_mass <- final_mass %>%
+  mutate(water_trt = factor(water_trt,
+                                      levels = c("wet", "dry")))
+
+
+# creating a proportion survived fraction to be able to plot it on the binomial regression visual
+summary_survival_proportion <- final_mass %>%
+  group_by(full_trt, water_trt) %>%
+  summarise(
+    n_alive = sum(survival),
+    n_total = n(),
+    proportion_survived = n_alive/n_total,
+    percent_survived = (n_alive/n_total) * 100
+  )
+
+
+# running general linearilized model
+survival_model_1 <- glm(
+  # survival as response to salinity interacting with water treatment
+  survival ~ pooled_salinity_trt * water_trt,
+  # using final_mass data
+  data = final_mass,
+  # within the general linearized models, we are running binomial specifically
+  family = "binomial"
+)
+
+# running another model
+survival_model_2 <- glm(
+  # survival as response to salinity and water treatment not interacting
+  survival ~ pooled_salinity_trt + water_trt,
+  # using final_mass data
+  data = final_mass,
+  # within the general linearized models, we are running binomial specifically
+  family = "binomial"
+)
+
+survival_model_salinity <- glm(
+  survival ~ pooled_salinity_trt,
+data = final_mass,
+family = "binomial"
+)
+
+
+```
+
+
+```{r}
+
+# AICc is Akaike's Information Criterion function
+AICc(
+  # running AIC for model 1 and model 2
+  survival_model_1,
+  survival_model_2,
+  survival_model_salinity
+) |>
+  # arranging the AIC scores by lowest at the top and highest at the bottom
+  arrange(AICc)
+
+# survival_model_1 is the most descriptive yet simple model
+# it is predicting survival based on pooled_salinity_trt and water_trt
+```
+
+
+look at diagnostics
+```{r}
+
+# plot QQ plot 
+# also runs the KS test, dispersion test, outlier test
+# n.s. result indicates that the results are not significant and not likely to affect 
+plot(
+  simulateResiduals(survival_model_1)
+)
+
+```
+
+What each test means and the results
+- KS test (Kolmogorov-Smirnov): do
+your residuals follow a uniform
+distribution? p = 0.59
+- Dispersion test: are your residuals
+more dispersed than expected from a
+uniform distribution? p = 0.94
+- Outlier test: are there outliers in
+your data set that could be
+influencing model coefficients or
+predictions? p = 1
+- Deviation: n.s.
+
+```{r}
+
+summary(survival_model_1)
+
+# what does plogis do?
+plogis(0)
+plogis(10)
+
+```
+
+
+Look at one model predictions
+```{r}
+
+
+ggpredict(survival_model_1)
+
+```
+
+
+Visualize model predictions
+```{r}
+
+mod_preds_fct <- ggpredict(survival_model_1,
+                           terms = "pooled_salinity_trt") %>%
+  as.data.frame()
+
+fig_binomial_wet_interacting_salinity <- ggplot(
+  mod_preds_fct, aes(x = x, y = predicted)) +
+  geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = 0.15) +
+  geom_point(size = 3) +
+  geom_point(data = final_mass,
+             aes(x = pooled_salinity_trt, y = survival),
+             alpha = 0.3,
+             position = position_jitter(width = 0.2, height = 0.03),
+             inherit.aes = FALSE) +
+  labs(y = "Probability of survival", 
+       x = "Salinity (dS/m)",
+       title = "No Statistically Significant Effect of Salinity on Probability of Survival") +
+  theme_minimal() +
+   scale_y_continuous(limits = c(-0.1, 1.1),
+                     breaks = seq(0, 1, by = 0.25),
+                     expand = c(0,0)) +
+#  scale_x_continuous(limits = c(0, 20),
+  #                   breaks = seq(0, 22, by = 1),
+ #                   expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line()
+  )
+
+fig_binomial_wet_interacting_salinity
+
+#save to file
+ggsave(filename = here("figures/stipa_expirement/2026/2026_stipa_binomial_wet_interacting_w_salinity.jpg"),
+       fig_binomial_wet_interacting_salinity,
+       width = 6,
+       height = 4,
+       units = "in",
+       bg = "white")
+
+```
+
+
+```{r}
+
+# creating flextable to show intercept estimate, slope estimate from saliniity effects. standard error, and z value
+as_flextable(survival_model_1)
+
+```
+
+# Part 3: Create histogram of proportion survived
+
+```{r}
+
+ggplot(data = summary_survival_proportion) +
+  geom_col(aes(x = full_trt,
+               y = percent_survived,
+               fill = water_trt)) +
+  scale_fill_manual(values = c("dry" = "goldenrod3",
+                                "wet" = 'skyblue3')) +
+  labs(
+    x = "Treatment",
+    y = "Percent of plants that survived",
+    title = "Percent survival of plants across treatments"
+  ) +
+  theme_minimal() +
+  scale_y_continuous(limits = c(0, 100),
+                     breaks = seq(0, 100, by = 10),
+                     expand = c(0,0)) +
+#  scale_x_continuous(limits = c(0, 20),
+  #                   breaks = seq(0, 22, by = 1),
+ #                   expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line()
+  )
+ 
+
+
+```
+
+
+# End of used code for final analysis
+
+# Prior scratchwork 
 
 # Part 3: Run logistic model with pooled_salinity (as.numeric) *and* water_trt
 
@@ -284,142 +521,6 @@ as_flextable(survival_model_5)
 ```
 
 
-# Part 2: Do a model with survival ~ pooled_salinity_trt * water_trt
-This will be most robust 
-
-- Homoscedastic errors
-
-Assumptions: 
-- Independent observations = yes
-- Response/dependent variable is distributed following an exponential
-family distribution (e.g. normal/Gaussian, binomial, Poisson)
-- Linear relationship between transformed expected response in terms
-of link function and explanatory variables
-Departures from what we’ve seen before:
-- Homogeneity of variance doesn’t need to be satisfied (and it usually
-isn’t, given model structure)
-- Errors need to be independent but not necessarily normally
-distributed
-
-```{r}
-
-final_mass <- final_mass %>%
-  mutate(pooled_salinity_trt = factor(pooled_salinity_trt,
-                                      levels = c("3.0", "5.6", "10.0", "11.8")))
-
-summary_survival_proportion <- final_mass %>%
-  group_by(pooled_salinity_trt) %>%
-  summarise(
-    n_alive = sum(survival),
-    n_total = n(),
-    proportion_survived = n_alive/n_total
-  )
-
-# running general linearilized model
-survival_model_4 <- glm(
-  # survival as response to salinity interacting with water treatment
-  survival ~ pooled_salinity_trt * water_trt,
-  # using final_mass data
-  data = final_mass,
-  # running the binomial model
-  family = "binomial"
-)
-
-
-
-```
-
-
-look at diagnostics
-```{r}
-
-# plot QQ plot 
-# also runs the KS test, dispersion test, outlier test
-# n.s. result indicates that the results are not significant and not likely to affect 
-plot(
-  simulateResiduals(survival_model_4)
-)
-
-```
-
-What each test means and the results
-- KS test (Kolmogorov-Smirnov): do
-your residuals follow a uniform
-distribution? p = 0.79
-- Dispersion test: are your residuals
-more dispersed than expected from a
-uniform distribution? p = 0.94
-- Outlier test: are there outliers in
-your data set that could be
-influencing model coefficients or
-predictions? p = 1
-
-```{r}
-
-summary(survival_model_4)
-
-# what does plogis do?
-plogis(0)
-plogis(10)
-
-```
-
-
-Look at one model predictions
-```{r}
-
-
-ggpredict(survival_model_4)
-
-# If the salinity is 5 dS then the probability that the plant will survive is 0.88
-
-```
-
-
-Visualize model predictions
-```{r}
-
-mod_preds_fct <- ggpredict(survival_model_4,
-                           terms = "pooled_salinity_trt") %>%
-  as.data.frame()
-
-fig_binomial_wet_and_salinity <- ggplot(
-  mod_preds_fct, aes(x = x, y = predicted)) +
-  geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = 0.15) +
-  geom_point(size = 3) +
-  geom_point(data = final_mass,
-             aes(x = pooled_salinity_trt, y = survival),
-             alpha = 0.3,
-             position = position_jitter(width = 0.1, height = 0.03),
-             inherit.aes = FALSE) +
-  scale_y_continuous(limits = c(0, 1)) +
-  labs(y = "Probability of survival", x = "Salinity (dS/m)") +
-  theme_classic()
-
-fig_binomial_wet_and_salinity
-
-#save to file
-ggsave(filename = here("figures/stipa_expirement/2026/2026_stipa_binomial_wet_interacting_w_salinity.jpg"),
-       fig_binomial_wet_and_salinity,
-       width = 6,
-       height = 4,
-       units = "in",
-       bg = "white")
-
-```
-
-
-```{r}
-
-# creating flextable to show intercept estimate, slope estimate from saliniity effects. standard error, and z value
-as_flextable(survival_model_4)
-
-```
-
-
-# Break
-
-
 # Part 4: Scratchwork of previously ran models
 - Homoscedastic errors
 
@@ -446,7 +547,7 @@ final_mass <- final_mass %>%
                                       levels = c("3.0", "5.6", "10.0", "11.8")))
 
 # running general linearilized model
-survival_model_1 <- glm(
+survival_model_3 <- glm(
   # survival as response to the different pooled_salinity_trt groups
   survival ~ pooled_salinity_trt,
   # using final_mass data
@@ -467,7 +568,7 @@ look at diagnostics
 # also runs the KS test, dispersion test, outlier test
 # n.s. result indicates that the results are not significant and not likely to affect 
 plot(
-  simulateResiduals(survival_model_1)
+  simulateResiduals(survival_model_3)
 )
 
 ```
@@ -499,7 +600,7 @@ Look at one model predictions
 ```{r}
 
 
-ggpredict(survival_model_1,
+ggpredict(survival_model_3,
           terms = "pooled_salinity_trt [5]")
 
 # If the salinity is 5 dS then the probability that the plant will survive is 0.88
@@ -510,7 +611,7 @@ ggpredict(survival_model_1,
 Visualize model predictions
 ```{r}
 
-mod_preds <- ggpredict(survival_model_1,
+mod_preds <- ggpredict(survival_model_3,
                        terms = "pooled_salinity_trt [2.5:12 by = 0.5]")
 
 fig_binomial_wet_and_dry <- ggplot(data = final_mass,
@@ -552,7 +653,7 @@ ggsave(filename = here("figures/stipa_expirement/2026/2026_stipa_binomial_wet_an
 ```{r}
 
 # creating flextable to show intercept estimate, slope estimate from saliniity effects. standard error, and z value
-as_flextable(survival_model_1)
+as_flextable(survival_model_3)
 
 ```
 
@@ -593,7 +694,7 @@ final_mass_dry_trt <- final_mass %>%
 # running general linearilized model
 ```{r}
 
-survival_model_2 <- glm(
+survival_model_4 <- glm(
   # survival as response to the different pooled_salinity_trt groups
   survival ~ pooled_salinity_trt,
   # using final_mass data
@@ -612,7 +713,7 @@ look at diagnostics
 # also runs the KS test, dispersion test, outlier test
 # n.s. result indicates that the results are not significant and not likely to affect 
 plot(
-  simulateResiduals(survival_model_2)
+  simulateResiduals(survival_model_4)
 )
 
 ```
@@ -633,7 +734,7 @@ Some of the tests returned an answer that wasn't "not significant"
 
 ```{r}
 
-summary(survival_model_2)
+summary(survival_model_4)
 
 # what does plogis do?
 plogis(0)
@@ -646,7 +747,7 @@ Look at the model predictions
 ```{r}
 
 
-ggpredict(survival_model_2,
+ggpredict(survival_model_4,
           terms = "pooled_salinity_trt [5]")
 
 # If the salinity is 5 dS then the probability that the plant will survive is 0.88
@@ -657,7 +758,7 @@ ggpredict(survival_model_2,
 Visualize model predictions
 ```{r}
 
-mod_preds <- ggpredict(survival_model_2,
+mod_preds <- ggpredict(survival_model_4,
                        terms = "pooled_salinity_trt [2.5:12 by = 0.5]")
 
 ggplot(data = final_mass_dry_trt,
@@ -690,7 +791,7 @@ ggplot(data = final_mass_dry_trt,
 ```{r}
 
 # creating flextable to show intercept estimate, slope estimate from saliniity effects. standard error, and z value
-as_flextable(survival_model_2)
+as_flextable(survival_model_4)
 
 ```
 
@@ -707,7 +808,7 @@ final_mass_wet_trt <- final_mass %>%
 # running general linearilized model
 ```{r}
 
-survival_model_3 <- glm(
+survival_model_5 <- glm(
   # survival as response to the different pooled_salinity_trt groups
   survival ~ pooled_salinity_trt,
   # using final_mass data
@@ -726,7 +827,7 @@ look at diagnostics
 # also runs the KS test, dispersion test, outlier test
 # n.s. result indicates that the results are not significant and not likely to affect 
 plot(
-  simulateResiduals(survival_model_3)
+  simulateResiduals(survival_model_5)
 )
 
 ```
@@ -747,7 +848,7 @@ Some of the tests returned an answer that wasn't "not significant"
 
 ```{r}
 
-summary(survival_model_3)
+summary(survival_model_5)
 
 # what does plogis do?
 plogis(0)
@@ -760,7 +861,7 @@ Look at the model predictions
 ```{r}
 
 
-ggpredict(survival_model_3,
+ggpredict(survival_model_5,
           terms = "pooled_salinity_trt [5]")
 
 # If the salinity is 5 dS then the probability that the plant will survive is 0.88
@@ -771,7 +872,7 @@ ggpredict(survival_model_3,
 Visualize model predictions
 ```{r}
 
-mod_preds <- ggpredict(survival_model_3,
+mod_preds <- ggpredict(survival_model_5,
                        terms = "pooled_salinity_trt [2.5:12 by = 0.5]")
 
 ggplot(data = final_mass_wet_trt,
@@ -804,7 +905,7 @@ ggplot(data = final_mass_wet_trt,
 ```{r}
 
 # creating flextable to show intercept estimate, slope estimate from saliniity effects. standard error, and z value
-as_flextable(survival_model_3)
+as_flextable(survival_model_5)
 
 ```
 

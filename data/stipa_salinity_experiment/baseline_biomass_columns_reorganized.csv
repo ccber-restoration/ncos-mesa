@@ -1,0 +1,6 @@
+plant_id,new_id,live_shoot_dry_mass_g,dead_shoot_dry_mass_g,root_dry_mass_g
+0 wet #9,3,0.279,0.744,1.216
+0 dry #10,15,0.275,0.7,0.816
+4 wet #3,31,0.061,0.376,0.207
+7.5 wet #6,59,0.102,0.201,0.222
+11 dry #7,77,0.607,1.516,0.714

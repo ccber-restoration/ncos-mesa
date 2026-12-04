@@ -2,7 +2,7 @@
 title: "biomass_across_salinity_and_water"
 author: "Jared Umphress"
 subtitle: "Created: October 10, 2026
-           Last Updated: October 10, 2026 "
+           Last Updated: October 16, 2026 "
 format: 
   pdf:
     colorlinks: true
@@ -14,7 +14,7 @@ execute:
 ---
 
 comparing biomass based on salinity groups using the average ec measured
-TLDR: Of the salinity groups: 2.98, 5.58, 9.98, 11.81, the group that had the higher biomass production on average was 9.98. Based on our data and analysis, 9.98 dS may be the optimal salinity for our local genotype of stipa pulchra to grow. 
+TLDR: Of the salinity groups: 2.98, 5.58, 9.98, 11.81, the group that had the higher biomass production on average was 9.98 wet. 
 
 # Part 1: Set up tasks
 
@@ -38,6 +38,8 @@ library(ggeffects) # generating model predictions
 
 library(ggplot2) # for ggplot
 library(rstatix)
+library(effectsize)
+
 ```
 
 
@@ -47,6 +49,8 @@ Load in data
 final_mass <- read_csv(here("data/stipa_salinity_experiment/final_mass_08_13.csv"))
 
 final_ec <- read.csv(here("data/stipa_salinity_experiment/final_stipa_soil_ec.csv"))
+
+baseline_mass <- read_csv(here("data/stipa_salinity_experiment/baseline_biomass_columns_reorganized.csv"))
 
 ```
 
@@ -75,7 +79,11 @@ Get average ec for each salinity group. Disregarding dry vs wet. So should be fo
 
 final_ec <- final_ec %>%
   group_by(salinity_trt) %>%
-  mutate(pooled_salinity_trt = mean(ec_converted))
+  mutate(pooled_salinity_trt = mean(ec_converted)) 
+
+final_ec <- final_ec %>%
+  group_by(salinity_trt, water_trt) %>%
+  mutate(each_group_salinity = mean(ec_converted))
 
 # 11 intended = 11.81 actual
 # 7.5 intended = 9.98 actual
@@ -127,7 +135,7 @@ final_mass <- final_mass %>%
 ```{r}
 
 mass_summary <- final_mass %>%
-  group_by(full_trt) %>%
+  group_by(full_trt, water_trt) %>%
   summarise(
     mean_total_mass = mean(total_mass, na.rm = TRUE),
     sd_total_mass = sd(total_mass, na.rm = TRUE),
@@ -155,6 +163,33 @@ mass_summary <- final_mass %>%
 ```
 
 
+## Get the average of the baseline masses
+```{r}
+
+baseline_mass <- baseline_mass %>%
+  mutate(total_mass = root_dry_mass_g + live_shoot_dry_mass_g + dead_shoot_dry_mass_g) %>%
+  mutate(all_shoot_mass = live_shoot_dry_mass_g + dead_shoot_dry_mass_g) %>%
+  mutate(root_to_shoot = root_dry_mass_g / (live_shoot_dry_mass_g + dead_shoot_dry_mass_g))
+
+```
+
+
+```{r}
+
+baseline_summary <- baseline_mass %>%
+  summarise(
+    mean_total_mass = mean(total_mass),
+    sd_total_mass = sd(total_mass),
+    mean_root_to_shoot = mean(root_to_shoot),
+    sd_root_to_shoot = mean(root_to_shoot)
+  )
+
+
+```
+
+
+
+
 # Part 2 Compare biomass using ANOVA
 
 ## 2.1 Compare total mass
@@ -166,7 +201,7 @@ This is probably the figures and results that will go in the report
 ggplot(data = final_mass,
        mapping = aes(x = full_trt,
                      y = total_mass,
-                     color = full_trt
+                     color = water_trt
                      )) +
   # second layer is a jitter plot
   geom_jitter(
@@ -177,7 +212,7 @@ ggplot(data = final_mass,
               # open circle point shape for jitter points
               shape = 21,   
                # increasing transparency so that it is easier to see the mean
-              alpha = 0.8  
+              alpha = 0.8
              ) +  
    geom_pointrange(data = mass_summary,  
                   # points displayed based on weekday vs weekend grouping
@@ -191,21 +226,43 @@ ggplot(data = final_mass,
                                 #  a standard deviation
                                 ymin = mean_total_mass - sd_total_mass)) +
   # changing axis labels and title
+  geom_hline(data = baseline_summary, 
+            aes(
+                yintercept = mean_total_mass
+                ),
+            linetype = "dashed",
+            color = "grey",
+            inherit.aes = FALSE
+            ) +
   labs(x = "Treatment",
        y = "Total mass (g)",
-       title = "Total Mass across Treatments"
+       title = "Total Biomass Across Treatments"
       ) +
   # changing theme from default theme to theme_classic
-  # theme_classic creates a white panel with no grid lines
+  # theme_classic creates a white panel with no grid lines 
+  scale_color_manual(values = c("dry" = "goldenrod3",
+                                "wet" = 'skyblue3')) +
   theme_classic() +
   # removing the legend 
-  theme(legend.position = "none")
+  theme(legend.position = "none") +
+  scale_y_continuous(limits = c(0, 7),
+                     breaks = seq(0, 7, by = 1),
+                     expand = c(0,0)) +
+#  scale_x_continuous(limits = c(0, 20),
+  #                   breaks = seq(0, 22, by = 1),
+ #                   expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line(),
+    panel.grid.major.y = element_line()
+  )
 
 ```
 
 
 ```{r}
-#| label: histogram
+#| label: histogram 1
 
 # total n sampled: 68
 
@@ -221,7 +278,7 @@ ggplot(data = final_mass, # starting data frame
 
 
 ```{r}
-#| label: qq-plot
+#| label: qq-plot 1
 
 # base layer: ggplot call
 ggplot(data = final_mass, # starting data frame
@@ -238,7 +295,7 @@ Data follows qq line pretty well in the four groups. Skewing at the ends for the
 
 
 ```{r}
-#| label: Manually calculate variances
+#| label: Manually calculate variances 
 
 final_mass %>%
   group_by(full_trt) %>%
@@ -303,7 +360,7 @@ eta_squared(total_mass_anova)
 ggplot(data = final_mass,
        mapping = aes(x = full_trt,
                      y = root_to_shoot,
-                     color = full_trt
+                     color = water_trt
                      )) +
   # second layer is a jitter plot
   geom_jitter(
@@ -327,6 +384,14 @@ ggplot(data = final_mass,
                                 # lower bound is the mean minus 
                                 #  a standard deviation
                                 ymin = mean_root_to_shoot - sd_root_to_shoot)) +
+  geom_hline(data = baseline_summary, 
+            aes(
+                yintercept = mean_root_to_shoot
+                ),
+            linetype = "dashed",
+            color = "grey",
+            inherit.aes = FALSE
+            ) +
   # changing axis labels and title
   labs(x = "Treatment",
        y = "Root to Shoot Ratio",
@@ -334,15 +399,29 @@ ggplot(data = final_mass,
       ) +
   # changing theme from default theme to theme_classic
   # theme_classic creates a white panel with no grid lines
+  scale_color_manual(values = c("dry" = "goldenrod3",
+                                "wet" = 'skyblue3')) +
   theme_classic() +
   # removing the legend 
-  theme(legend.position = "none")
+  theme(legend.position = "none") +
+    scale_y_continuous(limits = c(0, 2),
+                     breaks = seq(0, 2, by = 0.5),
+                     expand = c(0,0)) +
+#  scale_x_continuous(limits = c(0, 20),
+  #                   breaks = seq(0, 22, by = 1),
+ #                   expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  theme(
+    axis.line.x = element_line(),
+    axis.line.y = element_line(),
+    panel.grid.major.y = element_line()
+  )
 
 ```
 
 
 ```{r}
-#| label: histogram
+#| label: histogram 2
 
 # total n sampled: 68
 
@@ -358,7 +437,7 @@ ggplot(data = final_mass, # starting data frame
 
 
 ```{r}
-#| label: qq-plot
+#| label: qq-plot 2
 
 # base layer: ggplot call
 ggplot(data = final_mass, # starting data frame
@@ -375,7 +454,7 @@ Data follows qq line pretty well in the four groups. Skewing at the ends for the
 
 
 ```{r}
-#| label: Manually calculate variances
+#| label: Manually calculate variances 1
 
 final_mass %>%
   group_by(full_trt) %>%
@@ -468,7 +547,7 @@ ggplot(data = final_mass,
 
 
 ```{r}
-#| label: histogram
+#| label: histogram 3
 
 # total n sampled: 68
 
@@ -484,8 +563,8 @@ ggplot(data = final_mass, # starting data frame
 
 
 ```{r}
-#| label: qq-plot
-
+#| label: qq-plot 3
+ 
 # base layer: ggplot call
 ggplot(data = final_mass, # starting data frame
        aes(sample = all_shoot_mass)) + # y-axis for QQ plot (no x-axis)
@@ -501,7 +580,7 @@ Data follows qq line pretty well in the four groups. Skewing at the ends for the
 
 
 ```{r}
-#| label: Manually calculate variances
+#| label: Manually calculate variances 2
 
 final_mass %>%
   group_by(full_trt) %>%
@@ -594,7 +673,7 @@ ggplot(data = final_mass,
 
 
 ```{r}
-#| label: histogram
+#| label: histogram 4
 
 # total n sampled: 68
 
@@ -610,7 +689,7 @@ ggplot(data = final_mass, # starting data frame
 
 
 ```{r}
-#| label: qq-plot
+#| label: qq-plot 4
 
 # base layer: ggplot call
 ggplot(data = final_mass, # starting data frame
@@ -627,7 +706,7 @@ Data follows qq line pretty well in the four groups. Skewing at the ends for the
 
 
 ```{r}
-#| label: Manually calculate variances
+#| label: Manually calculate variances 3
 
 final_mass %>%
   group_by(full_trt) %>%
@@ -720,7 +799,7 @@ ggplot(data = final_mass,
 
 
 ```{r}
-#| label: histogram
+#| label: histogram 5
 
 # total n sampled: 68
 
@@ -736,7 +815,7 @@ ggplot(data = final_mass, # starting data frame
 
 
 ```{r}
-#| label: qq-plot
+#| label: qq-plot 5
 
 # base layer: ggplot call
 ggplot(data = final_mass, # starting data frame
@@ -753,7 +832,7 @@ Data follows qq line pretty well in the four groups. Skewing at the ends for the
 
 
 ```{r}
-#| label: Manually calculate variances
+#| label: Manually calculate variances 4
 
 final_mass %>%
   group_by(full_trt) %>%
@@ -804,15 +883,6 @@ eta_squared(live_shoot_dry_mass_g_anova)
 
 
 
-# Part 3 Compare biomasses using non-parametric Kruskal Wallis Test
-
-## 3.1 Compare total biomass
-
-Assumptions:
-- random sample: yes
-- distributions are similar in shape: yes
-
-Kruskal can only use one predictor variable. Can use a Scheirer Ray Hare test maybe?
 
 
 
